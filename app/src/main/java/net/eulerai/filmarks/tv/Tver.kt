@@ -68,6 +68,7 @@ class TverState {
     var data by mutableStateOf<JsonObject?>(null)
     var loadedFor by mutableStateOf("")
     var saves by mutableStateOf<List<JsonObject>?>(null)
+    var savedGroups by mutableStateOf<List<JsonObject>>(emptyList()) // by series, each oldest episode first
     var error by mutableStateOf("")
     var grid by mutableStateOf(LazyGridState())
     val descriptions = mutableStateMapOf<String, String>() // series id -> description
@@ -98,7 +99,10 @@ fun TverScreen(s: Settings, st: TverState, onPlay: (PlayRequest) -> Unit, onOpen
         }
     }
     suspend fun loadSaves() {
-        runCatching { st.saves = api.get("/app/tver/saves").arr("saves") }.onFailure { st.error = it.message ?: "error" }
+        runCatching {
+            val r = api.get("/app/tver/saves")
+            st.savedGroups = r.arr("groups"); st.saves = r.arr("saves")
+        }.onFailure { st.error = it.message ?: "error" }
     }
     LaunchedEffect(key) {
         if (st.loadedFor != key) { st.data = null; st.grid = LazyGridState(); load() }
@@ -153,9 +157,18 @@ fun TverScreen(s: Settings, st: TverState, onPlay: (PlayRequest) -> Unit, onOpen
                 else if (saves.isEmpty()) Text(tr(s.en, "まだ保存した番組はありません", "Nothing saved yet"), color = Palette.muted, modifier = Modifier.padding(48.dp))
                 else LazyVerticalGrid(GridCells.Adaptive(270.dp), contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                    items(saves) { e ->
-                        TverEpisodeCard(s, e, showSeries = true, onPlay = { play(e.str("id"), "seedbox") }, onSave = { save(e.str("id")) },
-                            onSeries = { onOpen(TVER_SERIES + e.str("series_id")) })
+                    // one heading per series (opens it), then its episodes oldest first
+                    for (g in st.savedGroups) {
+                        val eps = g.arr("episodes")
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            OutlinedButton(onClick = { onOpen(TVER_SERIES + g.str("series_id")) }, modifier = Modifier.padding(top = 8.dp)) {
+                                Text(g.str("series_title").ifBlank { "TVer" } + "  ·  " + tr(s.en, "${eps.size}本", "${eps.size}"),
+                                    fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        items(eps) { e ->
+                            TverEpisodeCard(s, e, showSeries = false, onPlay = { play(e.str("id"), "seedbox") }, onSave = { save(e.str("id")) }, onSeries = {})
+                        }
                     }
                 }
             }
