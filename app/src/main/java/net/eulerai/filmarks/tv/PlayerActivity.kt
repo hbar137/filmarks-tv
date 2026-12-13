@@ -32,6 +32,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,6 +76,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var nextText: TextView
     private var countdown = -1
     private var subsJson: List<JsonObject> = emptyList()
+    private var subSize = SUB_SIZES.indexOf(1f) // the step in SUB_SIZES, kept on the device
     private var url = ""
     private var licenseUrl = "" // Widevine (NHK): the device decrypts, the licence comes through the server
     private var title = ""
@@ -128,6 +130,8 @@ class PlayerActivity : ComponentActivity() {
             // the bar's default step is 1/20 of the film (minutes): 10 s per press, held = faster
             timeBar = findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)?.also { it.setKeyTimeIncrement(SEEK_MS) }
         }
+        subSize = getSharedPreferences("player", MODE_PRIVATE).getInt("subSize", subSize).coerceIn(SUB_SIZES.indices)
+        applySubSize()
         setContentView(buildLayout())
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -283,6 +287,22 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** The −0.5 / ±0 / +0.5 buttons (±0 also undoes a scale). */
+    /** 字− / 字＋: one step smaller or larger, for every subtitle from now on. */
+    private fun resizeSubs(by: Int) {
+        subSize = (subSize + by).coerceIn(SUB_SIZES.indices)
+        getSharedPreferences("player", MODE_PRIVATE).edit().putInt("subSize", subSize).apply()
+        applySubSize()
+        Toast.makeText(this, tr(en, "字幕の大きさ ", "Subtitle size ") + "${Math.round(SUB_SIZES[subSize] * 100)}%", Toast.LENGTH_SHORT).show()
+    }
+
+    /** Every subtitle at the chosen size: a file's own font sizes (ASS) are set aside. */
+    private fun applySubSize() {
+        view.subtitleView?.apply {
+            setApplyEmbeddedFontSizes(false)
+            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * SUB_SIZES[subSize])
+        }
+    }
+
     private fun shiftSubs(by: Double) {
         val sub = needSub() ?: return
         val t = timingOf(sub.str("id"))
@@ -424,6 +444,9 @@ class PlayerActivity : ComponentActivity() {
             addView(timingLabel)
             for ((label, by) in listOf("−0.5" to -0.5, "±0" to 0.0, "+0.5" to 0.5)) {
                 addView(Button(this@PlayerActivity).apply { text = label; setOnClickListener { shiftSubs(by) } })
+            }
+            for ((label, by) in listOf(tr(en, "字−", "A−") to -1, tr(en, "字＋", "A+") to 1)) {
+                addView(Button(this@PlayerActivity).apply { text = label; setOnClickListener { resizeSubs(by) } })
             }
             addView(Button(this@PlayerActivity).apply { text = tr(en, "この台詞に合わせる", "Sync to this line"); setOnClickListener { syncLine() } })
             addView(Button(this@PlayerActivity).apply { text = tr(en, "自動調整", "Auto-align"); setOnClickListener { autoAlign() } })
@@ -614,6 +637,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         private const val SEEK_MS = 10_000L
+        private val SUB_SIZES = listOf(0.7f, 0.85f, 1f, 1.15f, 1.3f) // 字− / 字＋ steps, of Media3's normal size
         private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
